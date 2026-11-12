@@ -54,6 +54,27 @@
   #heard.warn { color: #ffb347; white-space: normal; }
   #overlay.hidden { display: none; }
 
+  /* ---------- Camera mode: front camera behind, script strip by the lens ---------- */
+  #camPreview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: none; }
+  #prompter.cam #camPreview { display: block; }
+  #prompter.cam #frame { background: rgba(0,0,0,.6); border-radius: 0 0 18px 18px; }
+  .round.rec { width: 64px; height: 64px; border-radius: 32px; background: #fff; position: relative; display: none; }
+  .round.rec::after { content: ''; position: absolute; inset: 7px; border-radius: 25px; background: #ff3b30; transition: all .15s; }
+  .round.rec.on::after { inset: 20px; border-radius: 5px; }
+  #prompter.cam .round.rec { display: block; }
+  #controls { align-items: center; }
+  #recInfo { position: absolute; left: 50%; transform: translateX(-50%); top: 0; display: none; align-items: center; gap: 8px; height: 48px; padding: 0 14px; border-radius: 24px; background: rgba(0,0,0,.6); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #recInfo.on { display: flex; }
+  #recInfo .dot { width: 10px; height: 10px; border-radius: 5px; background: #ff3b30; }
+  #level { width: 44px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.2); overflow: hidden; }
+  #level i { display: block; height: 100%; width: 0; background: #34c759; }
+  /* Keep the strip by the lens clear: buttons move down above the record controls. */
+  #prompter.cam #topbar { top: auto; bottom: calc(env(safe-area-inset-bottom) + 150px); }
+  #savePanel { position: absolute; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 16px); background: #1c1c1e; border-radius: 18px; padding: 16px; display: none; z-index: 5; text-align: center; }
+  #savePanel.open { display: block; }
+  #savePanel p { margin: 0 0 12px; color: #ccc; font-size: 15px; }
+  #savePanel .btn { margin: 0 4px; }
+
   /* ---------- Settings sheet ---------- */
   #settings { position: fixed; left: 0; right: 0; bottom: 0; max-height: 75vh; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #1c1c1e; border-radius: 18px 18px 0 0; padding: 12px 18px calc(env(safe-area-inset-bottom) + 20px); display: none; z-index: 10; }
   #settings.open { display: block; }
@@ -95,21 +116,29 @@
 
 <!-- ===================== PROMPTER ===================== -->
 <section id="prompter" class="screen">
+  <video id="camPreview" playsinline muted autoplay></video>
   <div id="stage"><div id="box"><div id="frame"><div id="content"></div></div></div></div>
   <div id="overlay">
     <div id="topbar">
       <button class="round" id="closeBtn" title="Close">✕</button>
-      <button class="round" id="restartBtn" title="Restart from top">↺</button>
+      <div id="recInfo"><span class="dot"></span><span id="recTime">0:00</span><span id="level"><i></i></span></div>
+      <span style="display:flex;gap:10px"><button class="round" id="camBtn" title="Front camera">🎥</button><button class="round" id="restartBtn" title="Restart from top">↺</button></span>
     </div>
     <div id="bottombar">
       <div id="heard"></div>
       <div id="controls">
         <button class="round" id="listenBtn" title="Follow my voice">🎤</button>
+        <button class="round rec" id="recBtn" title="Record"></button>
         <button class="round" id="playBtn" title="Auto-scroll" style="display:none">▶</button>
         <button class="round" id="settingsBtn" title="Settings">⚙︎</button>
         <button class="pill" id="resetMicBtn" title="Restart the microphone">Reset mic</button>
       </div>
     </div>
+  </div>
+  <div id="savePanel">
+    <p id="saveMsg">Take finished.</p>
+    <button class="btn primary" id="saveVidBtn">Save video</button>
+    <button class="btn" id="discardVidBtn">Discard</button>
   </div>
   <div id="settings">
     <h2>Prompter settings <button class="btn" id="settingsDone">Done</button></h2>
@@ -117,6 +146,7 @@
     <p class="hint" id="micDiag" style="margin:10px 0 0">Mic status: not started</p>
     <pre id="micLog" style="margin:6px 0 0; padding:8px 10px; background:#111; border-radius:8px; color:#9a9a9f; font-size:11px; line-height:1.4; white-space:pre-wrap; max-height:180px; overflow:auto">No microphone activity yet.</pre>
     <p class="hint version-label" style="margin:4px 0 0"></p>
+    <div class="setting"><label>Camera text height <b id="v-camHeight"></b></label><input type="range" id="s-camHeight" min="0.15" max="0.7" step="0.05"></div>
     <div class="setting"><label>Text size <b id="v-font"></b></label><input type="range" id="s-font" min="8" max="90" step="1"></div>
     <div class="setting"><label>Line spacing <b id="v-spacing"></b></label><input type="range" id="s-spacing" min="-0.35" max="1" step="0.05"></div>
     <div class="setting"><label>Width <b id="v-width"></b></label><input type="range" id="s-width" min="0.3" max="1" step="0.05"></div>
@@ -139,7 +169,7 @@
 (function () {
   'use strict';
   // Bump on every release so the iPad can show which build it's running.
-  const APP_VERSION = 'Version 1.6 · Oct 26, 2026';
+  const APP_VERSION = 'Version 1.7 · Nov 12, 2026';
   document.querySelectorAll('.version-label').forEach(el => el.textContent = APP_VERSION);
   const { ScriptMatcher, VoiceCommandDetector } = window.MirrorCueMatcher;
   const $ = id => document.getElementById(id);
@@ -156,7 +186,7 @@
   }
   const settings = Object.assign({
     font: 24, spacing: 0.3, width: 1, height: 1, top: 0, side: 0, anchor: 0, rotation: 0,
-    mirror: false, center: false, commands: true, heard: true, speed: 40, listen: true
+    mirror: false, center: false, commands: true, heard: true, speed: 40, listen: true, camHeight: 0.3
   }, load('mc.settings', {}));
   const saveSettings = () => save('mc.settings', settings);
 
@@ -238,7 +268,7 @@
   let spokenIdx = -1;      // last spoken token
   let dragOffset = 0;      // manual drag / auto-scroll displacement
   let listening = false, autoScrolling = false, controlsVisible = true;
-  let recognition = null, currentScript = null;
+  let recognition = null, currentScript = null, camOn = false;
 
   function openPrompter(s) {
     currentScript = s;
@@ -266,24 +296,27 @@
   // ---------- geometry ----------
   function applySettings() {
     const stage = $('stage'), vw = stage.clientWidth || window.innerWidth, vh = stage.clientHeight || window.innerHeight;
-    const rot = Number(settings.rotation), swapped = rot % 180 !== 0;
+    // Camera mode: you read the phone itself, so no rotation or mirroring,
+    // and the text sits in a strip at the top, right under the lens.
+    const cam = camOn;
+    const rot = cam ? 0 : Number(settings.rotation), swapped = rot % 180 !== 0;
     const boxW = swapped ? vh : vw, boxH = swapped ? vw : vh;
     const box = $('box');
     box.style.width = boxW + 'px'; box.style.height = boxH + 'px';
     box.style.transform = `translate(-50%,-50%) rotate(${rot}deg)`;
     const frame = $('frame');
-    const frameW = Math.round(boxW * settings.width);
+    const frameW = cam ? boxW : Math.round(boxW * settings.width);
     frame.style.width = frameW + 'px';
     // Side offset slides the block left (negative) or right (positive) from
     // center, clamped so it never leaves the screen.
-    const leftPx = Math.max(0, Math.min(boxW - frameW, Math.round(boxW / 2 + boxW * settings.side - frameW / 2)));
+    const leftPx = cam ? 0 : Math.max(0, Math.min(boxW - frameW, Math.round(boxW / 2 + boxW * settings.side - frameW / 2)));
     frame.style.left = leftPx + 'px';
     // Top offset pushes the whole text block down; height is measured from
     // there and can't run past the bottom edge.
-    const topPx = Math.round(boxH * settings.top);
+    const topPx = cam ? 0 : Math.round(boxH * settings.top);
     frame.style.top = topPx + 'px';
-    frame.style.height = Math.min(Math.round(boxH * settings.height), boxH - topPx) + 'px';
-    frame.style.transform = `scaleX(${settings.mirror ? -1 : 1})`;
+    frame.style.height = Math.min(Math.round(boxH * (cam ? settings.camHeight : settings.height)), boxH - topPx) + 'px';
+    frame.style.transform = `scaleX(${settings.mirror && !cam ? -1 : 1})`;
     const content = $('content');
     content.style.fontSize = settings.font + 'px';
     content.style.lineHeight = (1.2 + Math.max(-0.35, settings.spacing)) + '';
@@ -292,7 +325,7 @@
     $('heard').style.display = settings.heard ? '' : 'none';
     $('playBtn').style.display = listening ? 'none' : '';
     for (const [k, fmt] of [['font', v => v + 'px'], ['spacing', v => Math.round(v * 100) + '%'], ['width', v => Math.round(v * 100) + '%'],
-                            ['height', v => Math.round(v * 100) + '%'], ['top', v => Math.round(v * 100) + '%'], ['side', v => (v > 0 ? '+' : '') + Math.round(v * 100) + '%'], ['anchor', v => Math.round(v * 100) + '%'], ['speed', v => v]]) {
+                            ['height', v => Math.round(v * 100) + '%'], ['top', v => Math.round(v * 100) + '%'], ['side', v => (v > 0 ? '+' : '') + Math.round(v * 100) + '%'], ['anchor', v => Math.round(v * 100) + '%'], ['speed', v => v], ['camHeight', v => Math.round(v * 100) + '%']]) {
       $('s-' + k).value = settings[k]; $('v-' + k).textContent = fmt(settings[k]);
     }
     $('s-rotation').value = settings.rotation;
@@ -574,6 +607,126 @@
   stage.addEventListener('touchend', () => { if (!moved) { controlsVisible = !controlsVisible; $('overlay').classList.toggle('hidden', !controlsVisible); } touchY = null; });
   stage.addEventListener('click', () => { if (!('ontouchstart' in window)) { controlsVisible = !controlsVisible; $('overlay').classList.toggle('hidden', !controlsVisible); } });
 
+  // ---------- camera recording ----------
+  // Front camera + Safari's MediaRecorder. The video is saved through the
+  // share sheet (Save Video → Photos). Voice-follow and the recording both
+  // use the mic; the level meter shows whether the video is still getting
+  // sound so a silent take never goes unnoticed.
+  let camStream = null, mediaRec = null, recChunks = [], recStart = 0, recTimer = null, lastTake = null;
+  let audioCtx = null, analyser = null, levelBuf = null, levelRaf = null, silentSince = 0;
+  const REC_TYPES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      setMicStatus('This browser can’t record video. Update iOS, or use the Camera app.', true); return;
+    }
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true }
+      });
+    } catch (err) {
+      const denied = err && err.name === 'NotAllowedError';
+      setMicStatus(denied ? 'Safari is blocking the camera. Tap aA → Website Settings → Camera and Microphone → Allow, then tap 🎥 again.'
+                          : 'Couldn’t start the camera: ' + (err && (err.name || err.message)), true);
+      return;
+    }
+    const v = $('camPreview'); v.srcObject = camStream; v.play().catch(() => {});
+    const vt = camStream.getVideoTracks()[0], st = vt && vt.getSettings ? vt.getSettings() : {};
+    logMic('camera on' + (st.width ? ' ' + st.width + '×' + st.height : ''));
+    const at = camStream.getAudioTracks()[0];
+    if (at) {
+      at.onmute = () => { logMic('video sound muted'); if (mediaRec) setMicStatus('The video stopped getting sound. Turn off 🎤 voice-follow and use ▶ auto-scroll for this take.', true); };
+      at.onunmute = () => logMic('video sound back');
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        analyser = audioCtx.createAnalyser(); analyser.fftSize = 512; levelBuf = new Uint8Array(analyser.fftSize);
+        audioCtx.createMediaStreamSource(camStream).connect(analyser);
+      } catch { analyser = null; }
+    }
+    camOn = true; $('prompter').classList.add('cam'); $('camBtn').classList.add('on');
+    applySettings(); layout(false);
+    // Restart voice-follow so it starts after the camera has the mic, not
+    // fighting it mid-session.
+    if (listening) { stopListening(); setTimeout(startListening, 400); }
+  }
+  function stopCamera() {
+    if (mediaRec) return;
+    if (camStream) camStream.getTracks().forEach(t => t.stop());
+    camStream = null; analyser = null; $('camPreview').srcObject = null;
+    camOn = false; $('prompter').classList.remove('cam'); $('camBtn').classList.remove('on');
+    applySettings(); layout(false);
+  }
+
+  function startRecording() {
+    if (!camStream) return;
+    closeSavePanel();
+    const type = REC_TYPES.find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+    try { mediaRec = new MediaRecorder(camStream, Object.assign({ videoBitsPerSecond: 8000000, audioBitsPerSecond: 160000 }, type ? { mimeType: type } : {})); }
+    catch (err) { setMicStatus('Couldn’t start recording: ' + err.message, true); mediaRec = null; return; }
+    recChunks = [];
+    mediaRec.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
+    mediaRec.onstop = finishTake;
+    mediaRec.start(1000);   // 1 s chunks: a crash mid-take loses seconds, not the take
+    recStart = Date.now(); silentSince = 0;
+    $('recBtn').classList.add('on'); $('recInfo').classList.add('on');
+    recTimer = setInterval(updateRecTime, 500); updateRecTime();
+    if (analyser) levelRaf = requestAnimationFrame(drawLevel);
+    logMic('recording (' + (mediaRec.mimeType || type || 'default') + ')');
+  }
+  function stopRecording() { if (mediaRec && mediaRec.state !== 'inactive') mediaRec.stop(); }
+  function updateRecTime() {
+    const s = Math.floor((Date.now() - recStart) / 1000);
+    $('recTime').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+  function drawLevel() {
+    if (!mediaRec || !analyser) return;
+    analyser.getByteTimeDomainData(levelBuf);
+    let peak = 0; for (let i = 0; i < levelBuf.length; i++) peak = Math.max(peak, Math.abs(levelBuf[i] - 128));
+    $('level').firstChild.style.width = Math.min(100, peak * 1.6) + '%';
+    // Dead silence (not just quiet) for 6 s while recording means the
+    // video's sound has been cut off.
+    if (peak < 1) { if (!silentSince) silentSince = Date.now(); else if (Date.now() - silentSince > 6000 && $('heard').className !== 'warn') setMicStatus('The video isn’t getting any sound. If 🎤 is on, turn it off and use ▶ auto-scroll for this take.', true); }
+    else silentSince = 0;
+    levelRaf = requestAnimationFrame(drawLevel);
+  }
+  function finishTake() {
+    clearInterval(recTimer); cancelAnimationFrame(levelRaf);
+    const type = (mediaRec && mediaRec.mimeType) || recChunks[0] && recChunks[0].type || 'video/mp4';
+    mediaRec = null;
+    $('recBtn').classList.remove('on'); $('recInfo').classList.remove('on');
+    if (!recChunks.length) { setMicStatus('Nothing was recorded.', true); return; }
+    const blob = new Blob(recChunks, { type }); recChunks = [];
+    const d = new Date(), pad = n => String(n).padStart(2, '0');
+    const name = 'MirrorCue ' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + '.' + pad(d.getMinutes()) + '.' + pad(d.getSeconds()) + (type.includes('webm') ? '.webm' : '.mp4');
+    lastTake = new File([blob], name, { type: type.split(';')[0] });
+    const secs = Math.round((Date.now() - recStart) / 1000);
+    $('saveMsg').textContent = 'Take finished: ' + Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0') + ', ' + (blob.size / 1048576).toFixed(0) + ' MB. Tap Save video, then “Save Video” to put it in Photos.';
+    $('savePanel').classList.add('open');
+    logMic('take ready ' + (blob.size / 1048576).toFixed(1) + ' MB');
+  }
+  function closeSavePanel() { $('savePanel').classList.remove('open'); }
+  // Saving goes through the share sheet, which must start from a tap.
+  $('saveVidBtn').onclick = async () => {
+    if (!lastTake) return;
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [lastTake] })) {
+        await navigator.share({ files: [lastTake] });
+        lastTake = null; closeSavePanel(); return;
+      }
+    } catch (err) { if (err && err.name === 'AbortError') return; }   // closed the share sheet: keep the take
+    // No share sheet: download it (lands in Files › Downloads).
+    const url = URL.createObjectURL(lastTake), a = document.createElement('a');
+    a.href = url; a.download = lastTake.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    $('saveMsg').textContent = 'Saved to Files › Downloads.';
+  };
+  $('discardVidBtn').onclick = () => { if (confirm('Delete this take?')) { lastTake = null; closeSavePanel(); } };
+  $('camBtn').onclick = () => { if (camOn) stopCamera(); else startCamera(); };
+  $('recBtn').onclick = () => { if (mediaRec) stopRecording(); else startRecording(); };
+  window.addEventListener('beforeunload', e => { if (mediaRec || lastTake) { e.preventDefault(); e.returnValue = ''; } });
+
   // ---------- buttons ----------
   $('listenBtn').onclick = () => { settings.listen = !listening; saveSettings(); if (listening) stopListening(); else startListening(); };
   $('resetMicBtn').onclick = resetMic;
@@ -588,10 +741,14 @@
     if (s) { openPrompter(s); matcher.seek(resume.at); spokenIdx = resume.at; layout(false); }
   } catch {}
   $('restartBtn').onclick = () => { matcher.reset(); spokenIdx = -1; dragOffset = 0; layout(true); restartRecognition(); };
-  $('closeBtn').onclick = () => { stopListening(); autoScrolling = false; show('library'); };
+  $('closeBtn').onclick = () => {
+    if (mediaRec) { stopRecording(); return; }   // finish the take first; the save panel appears
+    if ($('savePanel').classList.contains('open') && !confirm('Leave without saving this take?')) return;
+    closeSavePanel(); stopCamera(); stopListening(); autoScrolling = false; show('library');
+  };
   $('settingsBtn').onclick = () => $('settings').classList.add('open');
   $('settingsDone').onclick = () => $('settings').classList.remove('open');
-  for (const k of ['font', 'spacing', 'width', 'height', 'top', 'side', 'anchor', 'speed']) {
+  for (const k of ['font', 'spacing', 'width', 'height', 'top', 'side', 'anchor', 'speed', 'camHeight']) {
     $('s-' + k).addEventListener('input', e => { settings[k] = Number(e.target.value); saveSettings(); applySettings(); layout(false); });
   }
   $('s-rotation').onchange = e => { settings.rotation = Number(e.target.value); saveSettings(); applySettings(); layout(false); };
