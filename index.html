@@ -204,7 +204,7 @@
 (function () {
   'use strict';
   // Bump on every release so the iPad can show which build it's running.
-  const APP_VERSION = 'Version 1.8 · Dec 14, 2026';
+  const APP_VERSION = 'Version 1.9 · Dec 14, 2026';
   document.querySelectorAll('.version-label').forEach(el => el.textContent = APP_VERSION);
   const { ScriptMatcher, VoiceCommandDetector } = window.MirrorCueMatcher;
   const $ = id => document.getElementById(id);
@@ -232,13 +232,14 @@
     const list = $('list'); list.innerHTML = '';
     for (const s of scripts) {
       const card = document.createElement('div'); card.className = 'card';
-      card.innerHTML = `<h3></h3><p></p><div class="row"><button class="btn primary">Prompt</button><button class="btn">Edit</button><span style="flex:1"></span><button class="btn" title="Move up">↑</button><button class="btn" title="Move down">↓</button></div>`;
+      card.innerHTML = `<h3></h3><p></p><div class="row"><button class="btn primary">Prompt</button><button class="btn">Edit</button><span style="flex:1"></span><button class="btn" title="Move up">↑</button><button class="btn" title="Move down">↓</button><button class="btn danger" title="Delete">🗑</button></div>`;
       card.querySelector('h3').textContent = s.title || 'Untitled';
       card.querySelector('p').textContent = s.body.slice(0, 160);
       card.querySelectorAll('button')[0].onclick = () => openPrompter(s);
       card.querySelectorAll('button')[1].onclick = () => openEditor(s);
       card.querySelectorAll('button')[2].onclick = () => moveScript(s, -1);
       card.querySelectorAll('button')[3].onclick = () => moveScript(s, 1);
+      card.querySelectorAll('button')[4].onclick = () => deleteScript(s);
       list.appendChild(card);
     }
   }
@@ -247,6 +248,11 @@
     $('deleteBtn').style.display = s ? '' : 'none'; show('editor');
   }
   $('newBtn').onclick = () => openEditor(null);
+  function deleteScript(s) {
+    if (!confirm('Delete “' + (s.title || 'Untitled') + '”? This removes it from all your synced devices.')) return;
+    meta.tombstones[s.id] = Date.now();
+    scripts = scripts.filter(x => x !== s); commit();
+  }
   function moveScript(s, dir) {
     const i = scripts.indexOf(s), j = i + dir;
     if (i < 0 || j < 0 || j >= scripts.length) return;
@@ -300,9 +306,10 @@
     commit(); show('library');
   };
   $('deleteBtn').onclick = () => {
-    if (!editing || !confirm('Delete this script?')) return;
-    meta.tombstones[editing.id] = Date.now();
-    scripts = scripts.filter(s => s !== editing); commit(); show('library');
+    if (!editing) return;
+    const gone = scripts.length;
+    deleteScript(editing);
+    if (scripts.length < gone) show('library');
   };
   // ---------- sync ----------
   // Scripts live in scripts.json in a private GitHub repo, so the Mac and
