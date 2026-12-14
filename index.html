@@ -30,6 +30,12 @@
   #editor textarea { width: 100%; height: 55vh; background: #000; color: #fff; border: 1px solid #333; border-radius: 10px; padding: 12px; font-size: 16px; }
   #editor input { width: 100%; background: #000; color: #fff; border: 1px solid #333; border-radius: 10px; padding: 10px 12px; font-size: 18px; margin-bottom: 10px; }
   .hint { color: #888; font-size: 13px; margin: 6px 16px; }
+  #syncStatus { cursor: pointer; }
+  #syncStatus.warn { color: #ffb347; }
+  #syncSetup { background: #111; overflow-y: auto; }
+  #syncSetup input { width: 100%; background: #000; color: #fff; border: 1px solid #333; border-radius: 10px; padding: 10px 12px; font-size: 16px; margin-bottom: 10px; }
+  #syncSetup h2 { margin: 0 0 10px; }
+  #syncSetup p { color: #aaa; font-size: 15px; line-height: 1.4; margin: 0 0 12px; }
 
   /* ---------- Prompter ---------- */
   #prompter { background: #000; }
@@ -87,13 +93,23 @@
   .toggle.on { background: #34c759; }
   .toggle.on::after { left: 23px; }
   .foot { color: #888; font-size: 12px; margin-top: 10px; }
+
+  /* ---------- Script switcher (inside the prompter) ---------- */
+  #scriptSheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 75vh; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #1c1c1e; border-radius: 18px 18px 0 0; padding: 12px 18px calc(env(safe-area-inset-bottom) + 20px); display: none; z-index: 10; }
+  #scriptSheet.open { display: block; }
+  #scriptSheet h2 { font-size: 17px; margin: 6px 0 12px; display: flex; justify-content: space-between; align-items: center; }
+  .sheetRow { display: block; width: 100%; text-align: left; background: #2a2a2e; color: #fff; border: 0; border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
+  .sheetRow b { display: block; font-size: 17px; }
+  .sheetRow span { display: block; color: #999; font-size: 13px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sheetRow.current { box-shadow: 0 0 0 2px #ffd60a; }
 </style>
 </head>
 <body>
 
 <!-- ===================== LIBRARY ===================== -->
 <section id="library" class="screen active">
-  <header><h1>MirrorCue Web</h1><div class="row" style="display:flex;gap:8px"><button class="btn primary" id="pasteBtn">📋 Paste</button><button class="btn" id="newBtn">+ New</button></div></header>
+  <header><h1>MirrorCue Web</h1><div class="row" style="display:flex;gap:8px"><button class="btn primary" id="pasteBtn">📋 Paste</button><button class="btn" id="newBtn">+ New</button><button class="btn" id="syncBtn">⟳ Sync</button></div></header>
+  <p class="hint" id="syncStatus"></p>
   <p class="hint">Tap a script to prompt. Voice-follow uses Safari's speech recognition (needs Wi-Fi). Turn Auto-Lock to Never while prompting.</p>
   <p class="hint">From your Mac: copy the script (⌘C), then tap 📋 Paste here.</p>
   <p class="hint version-label"></p>
@@ -114,13 +130,28 @@
   </div>
 </section>
 
+<section id="syncSetup" class="screen">
+  <div style="padding: calc(env(safe-area-inset-top) + 18px) 18px 30px; max-width: 640px">
+    <h2>Sync scripts</h2>
+    <p>Your scripts are kept in your private GitHub repository, so your Mac and iPad share one library. Paste your sync key below. You only do this once on each device.</p>
+    <input id="syncToken" placeholder="Sync key (starts with github_pat_)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <input id="syncRepo" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div style="display:flex; gap:10px; margin-top:6px">
+      <button class="btn primary" id="syncSaveBtn">Save &amp; sync</button>
+      <button class="btn" id="syncCancelBtn">Cancel</button>
+      <span style="flex:1"></span>
+      <button class="btn danger" id="syncOffBtn">Turn off sync</button>
+    </div>
+  </div>
+</section>
+
 <!-- ===================== PROMPTER ===================== -->
 <section id="prompter" class="screen">
   <video id="camPreview" playsinline muted autoplay></video>
   <div id="stage"><div id="box"><div id="frame"><div id="content"></div></div></div></div>
   <div id="overlay">
     <div id="topbar">
-      <button class="round" id="closeBtn" title="Close">✕</button>
+      <span style="display:flex;gap:10px"><button class="round" id="closeBtn" title="Close">✕</button><button class="round" id="scriptsBtn" title="Switch script">☰</button></span>
       <div id="recInfo"><span class="dot"></span><span id="recTime">0:00</span><span id="level"><i></i></span></div>
       <span style="display:flex;gap:10px"><button class="round" id="camBtn" title="Front camera">🎥</button><button class="round" id="restartBtn" title="Restart from top">↺</button></span>
     </div>
@@ -134,6 +165,10 @@
         <button class="pill" id="resetMicBtn" title="Restart the microphone">Reset mic</button>
       </div>
     </div>
+  </div>
+  <div id="scriptSheet">
+    <h2>Switch script <button class="btn" id="scriptSheetDone">Done</button></h2>
+    <div id="sheetList"></div>
   </div>
   <div id="savePanel">
     <p id="saveMsg">Take finished.</p>
@@ -169,7 +204,7 @@
 (function () {
   'use strict';
   // Bump on every release so the iPad can show which build it's running.
-  const APP_VERSION = 'Version 1.7 · Nov 12, 2026';
+  const APP_VERSION = 'Version 1.8 · Dec 14, 2026';
   document.querySelectorAll('.version-label').forEach(el => el.textContent = APP_VERSION);
   const { ScriptMatcher, VoiceCommandDetector } = window.MirrorCueMatcher;
   const $ = id => document.getElementById(id);
@@ -180,7 +215,7 @@
 
   let scripts = load('mc.scripts', null);
   if (!scripts) {
-    scripts = [{ id: String(Date.now()), title: 'Welcome',
+    scripts = [{ id: 'welcome', updated: 0, title: 'Welcome',
       body: 'Welcome to MirrorCue Web. This is your teleprompter script.\nAs you speak, the page listens and scrolls to keep up with you. You can ad-lib a little and it will find its place again. If you start over from an earlier line, it will jump back and follow you from there.\nSay "go start" to jump to the beginning, "go end" for the end, or "go back" for the previous paragraph.' }];
     save('mc.scripts', scripts);
   }
@@ -197,11 +232,13 @@
     const list = $('list'); list.innerHTML = '';
     for (const s of scripts) {
       const card = document.createElement('div'); card.className = 'card';
-      card.innerHTML = `<h3></h3><p></p><div class="row"><button class="btn primary">Prompt</button><button class="btn">Edit</button></div>`;
+      card.innerHTML = `<h3></h3><p></p><div class="row"><button class="btn primary">Prompt</button><button class="btn">Edit</button><span style="flex:1"></span><button class="btn" title="Move up">↑</button><button class="btn" title="Move down">↓</button></div>`;
       card.querySelector('h3').textContent = s.title || 'Untitled';
       card.querySelector('p').textContent = s.body.slice(0, 160);
       card.querySelectorAll('button')[0].onclick = () => openPrompter(s);
       card.querySelectorAll('button')[1].onclick = () => openEditor(s);
+      card.querySelectorAll('button')[2].onclick = () => moveScript(s, -1);
+      card.querySelectorAll('button')[3].onclick = () => moveScript(s, 1);
       list.appendChild(card);
     }
   }
@@ -210,6 +247,12 @@
     $('deleteBtn').style.display = s ? '' : 'none'; show('editor');
   }
   $('newBtn').onclick = () => openEditor(null);
+  function moveScript(s, dir) {
+    const i = scripts.indexOf(s), j = i + dir;
+    if (i < 0 || j < 0 || j >= scripts.length) return;
+    scripts[i] = scripts[j]; scripts[j] = s;
+    touchOrder(); commit();
+  }
 
   // One-tap import: copy on the Mac (⌘C), tap Paste here. Universal
   // Clipboard carries it across over Bluetooth, no shared Wi-Fi needed.
@@ -218,7 +261,7 @@
     const body = raw.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     if (!body) return false;
     const dup = scripts.find(x => x.body.trim() === body || body.endsWith(x.body.trim()) && body.length - x.body.trim().length < 80);
-    if (dup) { scripts = [dup].concat(scripts.filter(x => x !== dup)); save('mc.scripts', scripts); renderList(); markFresh(); toast('Already in your library: “' + dup.title + '” (moved to the top)'); return true; }
+    if (dup) { scripts = [dup].concat(scripts.filter(x => x !== dup)); touchOrder(); commit(); markFresh(); toast('Already in your library: “' + dup.title + '” (moved to the top)'); return true; }
     // A short first line with no sentence ending is a heading: use it as the
     // title and keep it out of the text you read. Otherwise the title is the
     // opening words and the whole text stays in the script.
@@ -228,8 +271,8 @@
     if (rest && first.split(/\s+/).length <= 10 && !/[.!?…:;,]$/.test(first)) { title = first; text = rest; }
     else { title = first.split(/\s+/).slice(0, 7).join(' ') + (first.split(/\s+/).length > 7 ? '…' : ''); }
     if (title.length > 60) title = title.slice(0, 57).replace(/\s+\S*$/, '') + '…';
-    scripts.unshift({ id: String(Date.now()), title, body: text });
-    save('mc.scripts', scripts); renderList(); markFresh();
+    scripts.unshift({ id: String(Date.now()), title, body: text, updated: Date.now() });
+    touchOrder(); commit(); markFresh();
     const words = text.split(/\s+/).length;
     toast('Added “' + title + '” · ' + words + ' words');
     return true;
@@ -252,14 +295,146 @@
   $('saveBtn').onclick = () => {
     const title = $('titleInput').value.trim() || 'Untitled', body = $('bodyInput').value;
     if (!body.trim()) return;
-    if (editing) { editing.title = title; editing.body = body; }
-    else scripts.unshift({ id: String(Date.now()), title, body });
-    save('mc.scripts', scripts); renderList(); show('library');
+    if (editing) { editing.title = title; editing.body = body; editing.updated = Date.now(); }
+    else { scripts.unshift({ id: String(Date.now()), title, body, updated: Date.now() }); touchOrder(); }
+    commit(); show('library');
   };
   $('deleteBtn').onclick = () => {
     if (!editing || !confirm('Delete this script?')) return;
-    scripts = scripts.filter(s => s !== editing); save('mc.scripts', scripts); renderList(); show('library');
+    meta.tombstones[editing.id] = Date.now();
+    scripts = scripts.filter(s => s !== editing); commit(); show('library');
   };
+  // ---------- sync ----------
+  // Scripts live in scripts.json in a private GitHub repo, so the Mac and
+  // iPad share one library. Each script carries `updated`, a deletion leaves
+  // a tombstone, and the list order has its own timestamp. Merging keeps the
+  // newest of each, so edits made offline on either device survive.
+  let syncCfg = load('mc.sync', null);   // { token, repo }
+  let meta = load('mc.syncmeta', { orderUpdated: 0, tombstones: {} });
+  function touchOrder() { meta.orderUpdated = Date.now(); }
+  function commit() { save('mc.scripts', scripts); save('mc.syncmeta', meta); renderList(); if ($('scriptSheet').classList.contains('open')) renderSheet(); scheduleSync(); }
+
+  function setSyncStatus(msg, isWarn) { const el = $('syncStatus'); el.textContent = msg; el.className = 'hint' + (isWarn ? ' warn' : ''); }
+  const b64encode = str => btoa(unescape(encodeURIComponent(str)));
+  const b64decode = b64 => decodeURIComponent(escape(atob(b64.replace(/\s/g, ''))));
+  function ghError(status) {
+    if (status === 401) return 'Sync key was rejected (it may have expired). Tap here to set up sync again.';
+    if (status === 403 || status === 404) return 'The sync key can’t reach ' + syncCfg.repo + '. Check that the key has Contents: Read and write for that repo. Tap here to fix.';
+    return 'Sync failed (GitHub error ' + status + '). Will retry.';
+  }
+  async function gh(method, doc, sha) {
+    const url = 'https://api.github.com/repos/' + syncCfg.repo + '/contents/scripts.json';
+    const headers = { Authorization: 'Bearer ' + syncCfg.token, Accept: 'application/vnd.github+json' };
+    if (method === 'GET') {
+      const r = await fetch(url + '?t=' + Date.now(), { headers, cache: 'no-store' });
+      if (r.status === 404 && syncCfg.repo) { const probe = await fetch('https://api.github.com/repos/' + syncCfg.repo, { headers, cache: 'no-store' }); if (probe.ok) return { doc: {}, sha: null }; }
+      if (!r.ok) throw new Error(ghError(r.status));
+      const j = await r.json();
+      return { doc: JSON.parse(b64decode(j.content) || '{}'), sha: j.sha };
+    }
+    const body = { message: 'Update scripts (' + (/iPad|iPhone/.test(navigator.userAgent) ? 'iPad/iPhone' : 'Mac') + ')', content: b64encode(JSON.stringify(doc, null, 1)) };
+    if (sha) body.sha = sha;
+    const r = await fetch(url, { method: 'PUT', headers, body: JSON.stringify(body) });
+    if (r.status === 409 || r.status === 422) return false;   // someone else saved first: merge again
+    if (!r.ok) throw new Error(ghError(r.status));
+    return true;
+  }
+  function mergeLibraries(remote) {
+    const tomb = Object.assign({}, remote.tombstones || {});
+    for (const id in meta.tombstones) tomb[id] = Math.max(tomb[id] || 0, meta.tombstones[id]);
+    const byId = {}, remoteIds = Object.keys(remote.scripts || {});
+    const consider = sc => { const cur = byId[sc.id]; if (!cur || (sc.updated || 0) > (cur.updated || 0)) byId[sc.id] = sc; };
+    remoteIds.forEach(id => consider(Object.assign({ id }, remote.scripts[id])));
+    scripts.forEach(consider);
+    // A deletion wins over any edit made before it.
+    for (const id in tomb) if (byId[id] && (byId[id].updated || 0) <= tomb[id]) delete byId[id];
+    // The same text saved separately on two devices (like the Welcome
+    // script) becomes one, keeping the copy the server already has.
+    const seen = {};
+    for (const id of remoteIds.concat(scripts.map(x => x.id))) {
+      const sc = byId[id]; if (!sc) continue;
+      const key = sc.body.trim();
+      if (seen[key] && seen[key] !== id) { tomb[id] = Math.max(tomb[id] || 0, sc.updated || 1); delete byId[id]; }
+      else seen[key] = id;
+    }
+    // Order comes from whichever device reordered last; scripts it hasn't
+    // seen yet are new elsewhere, so they go on top.
+    const remoteNewer = (remote.orderUpdated || 0) > (meta.orderUpdated || 0);
+    const localOrder = scripts.map(x => x.id), remoteOrder = remote.order || [];
+    const primary = remoteNewer ? remoteOrder : localOrder, secondary = remoteNewer ? localOrder : remoteOrder;
+    const order = [], used = {};
+    const take = id => { if (byId[id] && !used[id]) { order.push(id); used[id] = true; } };
+    secondary.forEach(id => { if (primary.indexOf(id) < 0) take(id); });
+    primary.forEach(take);
+    Object.keys(byId).forEach(take);
+    return { order, byId, tomb, orderUpdated: Math.max(remote.orderUpdated || 0, meta.orderUpdated || 0) };
+  }
+  function docFor(m) {
+    const doc = { version: 1, orderUpdated: m.orderUpdated, order: m.order, scripts: {}, tombstones: m.tomb };
+    m.order.forEach(id => { const sc = m.byId[id]; doc.scripts[id] = { title: sc.title, body: sc.body, updated: sc.updated || 0 }; });
+    return doc;
+  }
+  function fingerprint(doc) {
+    const sc = doc.scripts || {}, tb = doc.tombstones || {};
+    return JSON.stringify([doc.orderUpdated || 0, doc.order || [], (doc.order || []).map(id => sc[id] && [sc[id].title, sc[id].body, sc[id].updated]),
+                           Object.keys(sc).length, Object.keys(tb).sort().map(id => [id, tb[id]])]);
+  }
+  let syncing = false, syncAgain = false, syncTimer = null;
+  function scheduleSync(delay) { if (!syncCfg) return; clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, delay == null ? 1500 : delay); }
+  async function syncNow() {
+    if (!syncCfg) return;
+    if (syncing) { syncAgain = true; return; }
+    // Never swap the library out from under an open editor; sync after Save.
+    if ($('editor').classList.contains('active')) { scheduleSync(3000); return; }
+    syncing = true;
+    try {
+      let done = false;
+      for (let attempt = 0; attempt < 4 && !done; attempt++) {
+        const got = await gh('GET');
+        const m = mergeLibraries(got.doc), doc = docFor(m);
+        // Apply locally first: what we show never waits on the upload.
+        scripts = m.order.map(id => m.byId[id]);
+        meta = { orderUpdated: m.orderUpdated, tombstones: m.tomb };
+        save('mc.scripts', scripts); save('mc.syncmeta', meta); renderList();
+        if ($('scriptSheet').classList.contains('open')) renderSheet();
+        done = fingerprint(doc) === fingerprint(got.doc) || await gh('PUT', doc, got.sha);
+      }
+      if (!done) throw new Error('Sync kept colliding with another device. Will retry.');
+      setSyncStatus('⟳ Synced ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' · ' + scripts.length + ' scripts');
+    } catch (err) {
+      const offline = navigator.onLine === false || err instanceof TypeError;
+      setSyncStatus(offline ? 'Offline. Your changes are saved here and will sync when you’re back online.' : err.message, true);
+    }
+    syncing = false;
+    if (syncAgain) { syncAgain = false; scheduleSync(300); }
+  }
+  function openSyncSetup() {
+    $('syncToken').value = syncCfg ? syncCfg.token : '';
+    $('syncRepo').value = syncCfg ? syncCfg.repo : 'amdrecording/mirrorcue-scripts';
+    $('syncOffBtn').style.display = syncCfg ? '' : 'none';
+    show('syncSetup');
+  }
+  $('syncBtn').onclick = () => { if (syncCfg) { setSyncStatus('Syncing…'); syncNow(); } else openSyncSetup(); };
+  $('syncStatus').onclick = openSyncSetup;
+  $('syncCancelBtn').onclick = () => show('library');
+  $('syncSaveBtn').onclick = () => {
+    const token = $('syncToken').value.trim(), repo = $('syncRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+    if (!token || !/^[^/\s]+\/[^/\s]+$/.test(repo)) { alert('Paste the sync key, and keep the repository as owner/name.'); return; }
+    syncCfg = { token, repo }; save('mc.sync', syncCfg);
+    show('library'); setSyncStatus('Syncing…'); syncNow();
+  };
+  $('syncOffBtn').onclick = () => {
+    if (!confirm('Turn off sync on this device? Your scripts stay here; they just stop syncing.')) return;
+    syncCfg = null; try { localStorage.removeItem('mc.sync'); } catch {}
+    show('library'); setSyncStatus('Sync is off. Tap ⟳ Sync to share scripts between your Mac and iPad.');
+  };
+  // Pick up changes from the other device whenever this one comes back into
+  // view, and every 30 s while the library is on screen.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(0); });
+  setInterval(() => { if (!document.hidden && !$('prompter').classList.contains('active')) scheduleSync(0); }, 30000);
+  if (syncCfg) { setSyncStatus('Syncing…'); scheduleSync(0); }
+  else setSyncStatus('Sync is off. Tap ⟳ Sync to share scripts between your Mac and iPad.');
+
   renderList();
 
   // ---------- prompter state ----------
@@ -744,9 +919,31 @@
   $('closeBtn').onclick = () => {
     if (mediaRec) { stopRecording(); return; }   // finish the take first; the save panel appears
     if ($('savePanel').classList.contains('open') && !confirm('Leave without saving this take?')) return;
-    closeSavePanel(); stopCamera(); stopListening(); autoScrolling = false; show('library');
+    closeSavePanel(); stopCamera(); stopListening(); autoScrolling = false; $('scriptSheet').classList.remove('open'); show('library'); scheduleSync(0);
   };
   $('settingsBtn').onclick = () => $('settings').classList.add('open');
+  // Switch scripts without leaving the prompter: camera, mirroring and
+  // voice-follow keep running.
+  function renderSheet() {
+    const list = $('sheetList'); list.innerHTML = '';
+    scripts.forEach(sc => {
+      const b = document.createElement('button');
+      b.className = 'sheetRow' + (currentScript && sc.id === currentScript.id ? ' current' : '');
+      b.innerHTML = '<b></b><span></span>';
+      b.firstChild.textContent = sc.title || 'Untitled'; b.lastChild.textContent = sc.body.slice(0, 120);
+      b.onclick = () => switchScript(sc);
+      list.appendChild(b);
+    });
+  }
+  function switchScript(sc) {
+    $('scriptSheet').classList.remove('open');
+    if (currentScript && sc.id === currentScript.id) return;
+    autoScrolling = false; $('playBtn').textContent = '▶';
+    openPrompter(sc);
+    if (listening) restartRecognition();   // drop words heard while reading the old script
+  }
+  $('scriptsBtn').onclick = () => { $('settings').classList.remove('open'); renderSheet(); $('scriptSheet').classList.add('open'); scheduleSync(0); };
+  $('scriptSheetDone').onclick = () => $('scriptSheet').classList.remove('open');
   $('settingsDone').onclick = () => $('settings').classList.remove('open');
   for (const k of ['font', 'spacing', 'width', 'height', 'top', 'side', 'anchor', 'speed', 'camHeight']) {
     $('s-' + k).addEventListener('input', e => { settings[k] = Number(e.target.value); saveSettings(); applySettings(); layout(false); });
