@@ -27,6 +27,11 @@
   .card p { margin: 0 0 10px; color: #aaa; font-size: 14px; max-height: 3em; overflow: hidden; }
   .card .row { display: flex; gap: 8px; }
   .card.fresh { box-shadow: 0 0 0 2px #ffd60a; }
+  .card .grip { align-self: center; padding: 6px 4px 6px 10px; color: #8e8e93; font-size: 26px; line-height: 1; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .card.dragging { position: fixed; z-index: 20; margin: 0; box-shadow: 0 12px 32px rgba(0,0,0,.7); opacity: .96; }
+  .card.dragging .grip { cursor: grabbing; }
+  .card.placeholder { background: transparent; border: 2px dashed #48484a; }
+  body.dragging-card { user-select: none; -webkit-user-select: none; }
   #editor textarea { width: 100%; height: 55vh; background: #000; color: #fff; border: 1px solid #333; border-radius: 10px; padding: 12px; font-size: 16px; }
   #editor input { width: 100%; background: #000; color: #fff; border: 1px solid #333; border-radius: 10px; padding: 10px 12px; font-size: 18px; margin-bottom: 10px; }
   .hint { color: #888; font-size: 13px; margin: 6px 16px; }
@@ -204,7 +209,7 @@
 (function () {
   'use strict';
   // Bump on every release so the iPad can show which build it's running.
-  const APP_VERSION = 'Version 1.9 · Dec 14, 2026';
+  const APP_VERSION = 'Version 2.0 · Dec 14, 2026';
   document.querySelectorAll('.version-label').forEach(el => el.textContent = APP_VERSION);
   const { ScriptMatcher, VoiceCommandDetector } = window.MirrorCueMatcher;
   const $ = id => document.getElementById(id);
@@ -232,14 +237,14 @@
     const list = $('list'); list.innerHTML = '';
     for (const s of scripts) {
       const card = document.createElement('div'); card.className = 'card';
-      card.innerHTML = `<h3></h3><p></p><div class="row"><button class="btn primary">Prompt</button><button class="btn">Edit</button><span style="flex:1"></span><button class="btn" title="Move up">↑</button><button class="btn" title="Move down">↓</button><button class="btn danger" title="Delete">🗑</button></div>`;
+      card.innerHTML = `<h3></h3><p></p><div class="row"><button class="btn primary">Prompt</button><button class="btn">Edit</button><span style="flex:1"></span><button class="btn danger" title="Delete">🗑</button><span class="grip" title="Drag to reorder">≡</span></div>`;
       card.querySelector('h3').textContent = s.title || 'Untitled';
       card.querySelector('p').textContent = s.body.slice(0, 160);
       card.querySelectorAll('button')[0].onclick = () => openPrompter(s);
       card.querySelectorAll('button')[1].onclick = () => openEditor(s);
-      card.querySelectorAll('button')[2].onclick = () => moveScript(s, -1);
-      card.querySelectorAll('button')[3].onclick = () => moveScript(s, 1);
-      card.querySelectorAll('button')[4].onclick = () => deleteScript(s);
+      card.querySelectorAll('button')[2].onclick = () => deleteScript(s);
+      card.dataset.id = s.id;
+      card.querySelector('.grip').addEventListener('pointerdown', e => startDrag(e, card));
       list.appendChild(card);
     }
   }
@@ -253,11 +258,47 @@
     meta.tombstones[s.id] = Date.now();
     scripts = scripts.filter(x => x !== s); commit();
   }
-  function moveScript(s, dir) {
-    const i = scripts.indexOf(s), j = i + dir;
-    if (i < 0 || j < 0 || j >= scripts.length) return;
-    scripts[i] = scripts[j]; scripts[j] = s;
-    touchOrder(); commit();
+  // Drag a card by its ≡ handle to reorder: mouse on the Mac, finger on the
+  // iPad. The card follows the pointer, a dashed gap shows where it will land,
+  // and the list scrolls when you drag near the top or bottom edge.
+  function startDrag(e, card) {
+    if (e.button > 0) return;
+    e.preventDefault();
+    const list = $('list'), lib = $('library'), grip = e.currentTarget;
+    const rect = card.getBoundingClientRect(), grabY = e.clientY - rect.top;
+    const gap = document.createElement('div'); gap.className = 'card placeholder'; gap.style.height = rect.height + 'px';
+    list.insertBefore(gap, card);
+    card.classList.add('dragging'); document.body.classList.add('dragging-card');
+    card.style.width = rect.width + 'px'; card.style.left = rect.left + 'px'; card.style.top = rect.top + 'px';
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+    let y = e.clientY, raf = 0;
+    function place() {
+      card.style.top = (y - grabY) + 'px';
+      const others = [...list.children].filter(c => c !== card && c !== gap);
+      const before = others.find(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
+      if (before) { if (gap.nextSibling !== before) list.insertBefore(gap, before); }
+      else if (list.lastChild !== gap) list.appendChild(gap);
+    }
+    function edgeScroll() {
+      const edge = 70, speed = 14;
+      if (y < edge) lib.scrollTop -= speed; else if (y > window.innerHeight - edge) lib.scrollTop += speed;
+      place(); raf = requestAnimationFrame(edgeScroll);
+    }
+    const move = ev => { y = ev.clientY; place(); };
+    const end = () => {
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', end); grip.removeEventListener('pointercancel', end);
+      cancelAnimationFrame(raf);
+      list.insertBefore(card, gap); gap.remove();
+      card.classList.remove('dragging'); document.body.classList.remove('dragging-card');
+      card.style.width = card.style.left = card.style.top = '';
+      const ids = [...list.children].map(c => c.dataset.id);
+      if (ids.join() !== scripts.map(x => x.id).join()) {
+        scripts = ids.map(id => scripts.find(x => x.id === id)).filter(Boolean);
+        touchOrder(); commit();
+      }
+    };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+    raf = requestAnimationFrame(edgeScroll);
   }
 
   // One-tap import: copy on the Mac (⌘C), tap Paste here. Universal
