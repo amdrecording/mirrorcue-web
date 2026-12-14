@@ -113,7 +113,7 @@
 
 <!-- ===================== LIBRARY ===================== -->
 <section id="library" class="screen active">
-  <header><h1>MirrorCue Web</h1><div class="row" style="display:flex;gap:8px"><button class="btn primary" id="pasteBtn">📋 Paste</button><button class="btn" id="newBtn">+ New</button><button class="btn" id="syncBtn">⟳ Sync</button></div></header>
+  <header><h1>MirrorCue Web</h1><div class="row" style="display:flex;gap:8px"><button class="btn primary" id="pasteBtn">📋 Paste</button><button class="btn" id="newBtn">+ New</button><button class="btn" id="syncBtn">⟳ Sync</button><button class="btn" id="libSettingsBtn" title="Text size and position">⚙︎</button></div></header>
   <p class="hint" id="syncStatus"></p>
   <p class="hint">Tap a script to prompt. Voice-follow uses Safari's speech recognition (needs Wi-Fi). Turn Auto-Lock to Never while prompting.</p>
   <p class="hint">From your Mac: copy the script (⌘C), then tap 📋 Paste here.</p>
@@ -209,7 +209,7 @@
 (function () {
   'use strict';
   // Bump on every release so the iPad can show which build it's running.
-  const APP_VERSION = 'Version 2.0 · Dec 14, 2026';
+  const APP_VERSION = 'Version 2.1 · Dec 14, 2026';
   document.querySelectorAll('.version-label').forEach(el => el.textContent = APP_VERSION);
   const { ScriptMatcher, VoiceCommandDetector } = window.MirrorCueMatcher;
   const $ = id => document.getElementById(id);
@@ -493,12 +493,12 @@
   let listening = false, autoScrolling = false, controlsVisible = true;
   let recognition = null, currentScript = null, camOn = false;
 
-  function openPrompter(s) {
+  function openPrompter(s, preview) {
     currentScript = s;
     matcher = new ScriptMatcher(s.body); commands.reset();
     spokenIdx = -1; dragOffset = 0;
     buildContent(); show('prompter'); applySettings(); layout(false);
-    if (settings.listen) startListening(); else updateListenUI();
+    if (settings.listen && !preview) startListening(); else updateListenUI();
     if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
   }
 
@@ -992,7 +992,22 @@
   }
   $('scriptsBtn').onclick = () => { $('settings').classList.remove('open'); renderSheet(); $('scriptSheet').classList.add('open'); scheduleSync(0); };
   $('scriptSheetDone').onclick = () => $('scriptSheet').classList.remove('open');
-  $('settingsDone').onclick = () => $('settings').classList.remove('open');
+  // ⚙︎ on the script list: open the settings over a script so every change
+  // shows live; Done goes straight back to the list.
+  let settingsFromLibrary = false;
+  $('libSettingsBtn').onclick = () => {
+    const sample = (currentScript && scripts.find(x => x.id === currentScript.id)) || scripts[0] ||
+      { id: 'preview', title: 'Preview', body: 'This is sample text so you can see your size and position settings.\nAdd a script to see your own words here.' };
+    settingsFromLibrary = true;
+    openPrompter(sample, true);
+    controlsVisible = true; $('overlay').classList.remove('hidden');
+    $('settings').classList.add('open');
+  };
+  $('settingsDone').onclick = () => {
+    $('settings').classList.remove('open');
+    if (settingsFromLibrary) { settingsFromLibrary = false; $('closeBtn').onclick(); }
+  };
+  $('settingsBtn').addEventListener('click', () => { settingsFromLibrary = false; });
   for (const k of ['font', 'spacing', 'width', 'height', 'top', 'side', 'anchor', 'speed', 'camHeight']) {
     $('s-' + k).addEventListener('input', e => { settings[k] = Number(e.target.value); saveSettings(); applySettings(); layout(false); });
   }
